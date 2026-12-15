@@ -1,7 +1,11 @@
 package com.harmanibike.tataclip
 
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -22,8 +26,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
+import java.io.File
+import java.util.Locale
 
 private val Ink = Color(0xFF090D16)
 private val Panel = Color(0xFF151D2B)
@@ -37,17 +48,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
 fun TataClippingApp() {
     var selectedTab by remember { mutableStateOf("Beranda") }
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("Belum ada video dipilih") }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var trimStartMs by remember { mutableLongStateOf(0L) }
+    var trimEndMs by remember { mutableLongStateOf(0L) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableIntStateOf(0) }
+    var exportMessage by remember { mutableStateOf("") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             videoUri = uri
             status = "Video siap dipratinjau"
             selectedTab = "Editor"
+            val retriever = MediaMetadataRetriever()
+            durationMs = try {
+                retriever.setDataSource(context, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } catch (_: Exception) {
+                0L
+            } finally {
+                try { retriever.release() } catch (_: Exception) { }
+            }
+            trimStartMs = 0L
+            trimEndMs = durationMs
+            exportMessage = ""
         }
     }
 
@@ -91,7 +122,7 @@ fun TataClippingApp() {
                     }
                     Icon(Icons.Default.Settings, contentDescription = "Pengaturan", tint = Muted)
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
 
                 when (selectedTab) {
                     "Beranda" -> {
@@ -102,7 +133,7 @@ fun TataClippingApp() {
                             picker.launch("video/*")
                         }
                         Spacer(Modifier.height(12.dp))
-                        ActionCard("Smart Clipping", "Cari pergantian adegan dan siapkan klip pendek.", Icons.Default.AutoAwesome, Color(0xFF8058D8)) {
+                        ActionCard("Smart Clipping", "Siapkan kandidat klip dari pergantian adegan.", Icons.Default.AutoAwesome, Color(0xFF8058D8)) {
                             selectedTab = "Smart Clip"
                             if (videoUri == null) picker.launch("video/*")
                         }
@@ -118,7 +149,7 @@ fun TataClippingApp() {
                     "Editor" -> {
                         Text("Editor video", fontSize = 23.sp, fontWeight = FontWeight.Bold)
                         Text(status, color = Muted)
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
                         if (videoUri == null) {
                             ActionCard("Pilih video", "Ambil video dari galeri perangkat.", Icons.Default.VideoLibrary, Blue) {
                                 picker.launch("video/*")
@@ -126,38 +157,170 @@ fun TataClippingApp() {
                         } else {
                             VideoPreview(videoUri!!)
                             Spacer(Modifier.height(14.dp))
-                            Text("TIMELINE", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("POTONG VIDEO", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(8.dp))
-                            Box(Modifier.fillMaxWidth().height(68.dp).background(Panel, RoundedCornerShape(12.dp)).padding(10.dp)) {
-                                Text("Klip video  •  Timeline dasar", color = Color(0xFF9FC4FF))
+                            if (durationMs > 0L) {
+                                Text("Awal: ${formatTime(trimStartMs)}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Slider(
+                                    value = trimStartMs.toFloat(),
+                                    onValueChange = { value ->
+                                        trimStartMs = value.toLong().coerceAtMost((trimEndMs - 500L).coerceAtLeast(0L))
+                                    },
+                                    valueRange = 0f..durationMs.toFloat()
+                                )
+                                Text("Akhir: ${formatTime(trimEndMs)}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Slider(
+                                    value = trimEndMs.toFloat(),
+                                    onValueChange = { value ->
+                                        trimEndMs = value.toLong().coerceAtLeast(trimStartMs + 500L).coerceAtMost(durationMs)
+                                    },
+                                    valueRange = 0f..durationMs.toFloat()
+                                )
+                                Text(
+                                    "Durasi hasil: ${formatTime((trimEndMs - trimStartMs).coerceAtLeast(0L))}",
+                                    color = Color(0xFF9FC4FF),
+                                    fontSize = 13.sp
+                                )
+                            } else {
+                                Text("Durasi video tidak terbaca. Coba pilih video MP4 lain.", color = Muted)
                             }
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { status = "Pemotongan timeline akan tersedia pada tahap berikutnya." }, modifier = Modifier.weight(1f)) { Text("Trim") }
-                                OutlinedButton(onClick = { status = "Titik potong akan tersedia pada tahap berikutnya." }, modifier = Modifier.weight(1f)) { Text("Split") }
+                                OutlinedButton(
+                                    onClick = {
+                                        trimStartMs = 0L
+                                        trimEndMs = durationMs
+                                        exportMessage = ""
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = !exporting && durationMs > 0L
+                                ) { Text("Reset") }
+                                Button(
+                                    onClick = {
+                                        exportTrim(context, videoUri!!, trimStartMs, trimEndMs,
+                                            onStarted = {
+                                                exporting = true
+                                                exportProgress = 0
+                                                exportMessage = "Menyiapkan ekspor MP4..."
+                                            },
+                                            onFinished = { message ->
+                                                exporting = false
+                                                exportProgress = 100
+                                                exportMessage = message
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = !exporting && durationMs > 0L && trimEndMs > trimStartMs
+                                ) {
+                                    Icon(Icons.Default.FileDownload, null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ekspor MP4")
+                                }
                             }
-                            TextButton(onClick = { picker.launch("video/*") }) { Text("Ganti video") }
+                            if (exporting) {
+                                LinearProgressIndicator(
+                                    progress = { exportProgress / 100f },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (exportMessage.isNotBlank()) {
+                                Text(exportMessage, color = if (exportMessage.startsWith("Berhasil")) Color(0xFF71D69A) else Muted, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { picker.launch("video/*") }, enabled = !exporting) { Text("Ganti video") }
                         }
                     }
                     "Smart Clip" -> {
                         Text("Smart Clipping", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                        Text("Buat kandidat klip berdasarkan perubahan adegan.", color = Muted)
+                        Text("Analisis awal berdasarkan perubahan adegan.", color = Muted)
                         Spacer(Modifier.height(18.dp))
-                        ActionCard("Pilih video sumber", "Analisis video lokal di perangkat.", Icons.Default.VideoFile, Blue) {
+                        ActionCard("Pilih video sumber", "Pilih video lokal untuk diproses.", Icons.Default.VideoFile, Blue) {
                             picker.launch("video/*")
                         }
                         Spacer(Modifier.height(12.dp))
-                        Text(if (videoUri == null) "Pilih video untuk memulai analisis." else "Video sumber sudah dipilih. Analisis adegan akan ditambahkan pada tahap berikutnya.", color = Muted)
+                        Text(
+                            if (videoUri == null) "Pilih video untuk memulai."
+                            else "Video dipilih: ${formatTime(durationMs)}. Mesin deteksi pergantian adegan akan ditambahkan pada iterasi berikutnya.",
+                            color = Muted
+                        )
+                        if (videoUri != null) {
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedButton(onClick = { selectedTab = "Editor" }) {
+                                Text("Buka di Editor")
+                            }
+                        }
                     }
                     else -> {
                         Text("Proyek", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                        Text("Proyek tersimpan akan ditampilkan di sini.", color = Muted)
+                        Text("Hasil ekspor dan proyek tersimpan akan ditampilkan di sini.", color = Muted)
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("Tata Clipping • Versi 0.1.0", color = Color(0xFF65748A), fontSize = 10.sp)
+                Text("Tata Clipping • Versi 0.2.0", color = Color(0xFF65748A), fontSize = 10.sp)
             }
         }
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+}
+
+@OptIn(UnstableApi::class)
+private fun exportTrim(
+    context: android.content.Context,
+    uri: Uri,
+    startMs: Long,
+    endMs: Long,
+    onStarted: () -> Unit,
+    onFinished: (String) -> Unit
+) {
+    if (endMs <= startMs) {
+        onFinished("Rentang potongan tidak valid.")
+        return
+    }
+    val outputDirectory = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+    if (!outputDirectory.exists()) outputDirectory.mkdirs()
+    val outputFile = File(outputDirectory, "TataClip_${System.currentTimeMillis()}.mp4")
+    val clipping = MediaItem.ClippingConfiguration.Builder()
+        .setStartPositionMs(startMs)
+        .setEndPositionMs(endMs)
+        .build()
+    val mediaItem = MediaItem.Builder()
+        .setUri(uri)
+        .setClippingConfiguration(clipping)
+        .build()
+
+    try {
+        onStarted()
+        val mainHandler = Handler(Looper.getMainLooper())
+        val transformer = Transformer.Builder(context)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    mainHandler.post {
+                        onFinished("Berhasil disimpan: ${outputFile.absolutePath}")
+                    }
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException
+                ) {
+                    mainHandler.post {
+                        if (outputFile.exists()) outputFile.delete()
+                        onFinished("Ekspor gagal: ${exportException.message ?: "format video tidak didukung"}")
+                    }
+                }
+            })
+            .build()
+        transformer.start(mediaItem, outputFile.absolutePath)
+    } catch (error: Exception) {
+        if (outputFile.exists()) outputFile.delete()
+        onFinished("Tidak dapat memulai ekspor: ${error.message ?: "kesalahan tidak diketahui"}")
     }
 }
 
