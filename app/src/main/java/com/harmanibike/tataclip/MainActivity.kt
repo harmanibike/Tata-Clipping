@@ -41,6 +41,10 @@ private val Panel = Color(0xFF151D2B)
 private val Blue = Color(0xFF3985FF)
 private val Muted = Color(0xFF9AA8BC)
 
+private data class ClipSegment(val startMs: Long, val endMs: Long) {
+    val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -181,6 +185,67 @@ fun TataClippingApp() {
                                     color = Color(0xFF9FC4FF),
                                     fontSize = 13.sp
                                 )
+                                Spacer(Modifier.height(14.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("TIMELINE", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text(formatTime(playheadMs), color = Color(0xFF9FC4FF), fontSize = 12.sp)
+                                }
+                                Slider(
+                                    value = playheadMs.coerceIn(trimStartMs, trimEndMs).toFloat(),
+                                    onValueChange = { playheadMs = it.toLong().coerceIn(trimStartMs, trimEndMs) },
+                                    valueRange = trimStartMs.toFloat()..trimEndMs.toFloat()
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("BAGIAN VIDEO", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("${segments.size} segmen", color = Muted, fontSize = 11.sp)
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    segments.forEachIndexed { index, segment ->
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .background(if (selectedSegment == index) Color(0xFF203B61) else Panel, RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    selectedSegment = index
+                                                    trimStartMs = segment.startMs
+                                                    trimEndMs = segment.endMs
+                                                    playheadMs = segment.startMs
+                                                }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Default.Movie, null, tint = if (selectedSegment == index) Blue else Muted)
+                                            Spacer(Modifier.width(9.dp))
+                                            Text("Segmen ${index + 1}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                                            Text("${formatTime(segment.startMs)} – ${formatTime(segment.endMs)}", color = Muted, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (playheadMs - trimStartMs >= 500L && trimEndMs - playheadMs >= 500L) {
+                                            val current = segments.getOrNull(selectedSegment) ?: ClipSegment(trimStartMs, trimEndMs)
+                                            val splitPoint = playheadMs.coerceIn(current.startMs + 500L, current.endMs - 500L)
+                                            val updated = segments.toMutableList()
+                                            if (selectedSegment !in updated.indices) updated.add(current)
+                                            updated.removeAt(selectedSegment)
+                                            updated.add(selectedSegment, ClipSegment(splitPoint, current.endMs))
+                                            updated.add(selectedSegment, ClipSegment(current.startMs, splitPoint))
+                                            segments = updated
+                                            trimStartMs = current.startMs
+                                            trimEndMs = splitPoint
+                                            selectedSegment = selectedSegment
+                                            playheadMs = splitPoint
+                                            exportMessage = "Video dibagi menjadi ${segments.size} segmen. Pilih segmen untuk mengekspor bagian tersebut."
+                                        } else {
+                                            exportMessage = "Geser playhead ke tengah segmen, sisakan minimal 0,5 detik di tiap sisi."
+                                        }
+                                    },
+                                    enabled = !exporting && trimEndMs - trimStartMs >= 1000L,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.ContentCut, null)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Pisahkan di posisi playhead")
+                                }
                             } else {
                                 Text("Durasi video tidak terbaca. Coba pilih video MP4 lain.", color = Muted)
                             }
