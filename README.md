@@ -2,13 +2,15 @@
 
 Portrait-first Android video editor with manual editing and Smart Clipping.
 
-## Implemented in 0.2.0
+## Implemented in 0.3.0
 - Dark portrait-first Compose interface
 - Import a video from the Android picker
 - Preview video with AndroidX Media3 ExoPlayer
 - Read source duration
 - Choose trim start and end points
-- Export the selected range to MP4 with Media3 Transformer
+- Timeline playhead that can be positioned within the selected range
+- Split the selected range into logical segments
+- Select a segment and export that segment as MP4 with Media3 Transformer
 - Export status and error feedback
 
 Export files are written to the app-specific Movies directory:
@@ -18,10 +20,11 @@ Export files are written to the app-specific Movies directory:
 Open this repository in Android Studio, sync Gradle, and run the `:app` configuration.
 
 ## Next milestones
-1. Timeline thumbnails, playhead and split editing
-2. Multi-clip assembly and project persistence
+1. Timeline thumbnail strip and more precise frame seeking
+2. Join multiple segments into one output video
 3. Scene-change based Smart Clipping
-4. Audio tracks, text/subtitles, effects and export presets
+4. Project save/load
+5. Audio tracks, text/subtitles, effects and export presets
 
 Smart Clipping is not yet implemented. The first version will detect scene changes locally; selecting semantically interesting moments is a later enhancement.
 
